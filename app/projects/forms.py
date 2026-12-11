@@ -942,7 +942,9 @@ def asset_form_factory(asset_type=None, **kwargs):
                         ":unit:", self.asset_type.unit
                     )
 
-                self.fields[field].label = format_html(self.fields[field].label)
+                # labels are trusted HTML (doc links, tooltips); evaluate the lazy
+                # translation now, as format_html() did before Django 6.0
+                self.fields[field].label = mark_safe(str(self.fields[field].label))
 
             """ ----------------------------------------------------- """
 

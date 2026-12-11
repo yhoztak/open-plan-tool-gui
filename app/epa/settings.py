@@ -76,6 +76,8 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "django.forms",
+    # required by Django >= 6.0 for ArrayField (system check postgres.E005)
+    "django.contrib.postgres",
     "users.apps.UsersConfig",
     "projects.apps.ProjectsConfig",
     "dashboard.apps.DashboardConfig",
