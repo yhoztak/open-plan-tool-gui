@@ -29,7 +29,9 @@ from django.test import TestCase, Client, tag
 from django.test.client import RequestFactory
 from django.urls import reverse
 from django.core.management import call_command
-from projects.forms import asset_form_factory, get_asset_or_404
+from django.utils.safestring import SafeData
+from django.utils import translation
+from projects.forms import ToggleSwitchWidget, asset_form_factory, get_asset_or_404
 from projects.models import (
     Project,
     Scenario,
@@ -1833,3 +1835,75 @@ class TimeseriesFieldTest(TestCase):
             str(selected_options[0]["value"]),
             str(ts.pk),
         )
+
+
+@tag("unittest")
+class AssetFormHtmlLabelTest(TestCase):
+    """Pin how asset form labels and the toggle switch widget are rendered.
+
+    The asset form labels carry HTML (documentation links, tooltip icons) and
+    are marked safe in asset_form_factory; ToggleSwitchWidget wraps the
+    checkbox in custom markup. Both rely on django.utils.html helpers whose
+    behaviour changed in Django 6.0 (format_html() without args now raises).
+    """
+
+    fixtures = [
+        "fixtures/valuetypes.json",
+        "fixtures/test_user.json",
+        "fixtures/minimal_project.json",
+    ]
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("update_assettype", update=True)
+        cls.scenario = Project.objects.first().scenario_set.first()
+
+    def test_all_asset_form_labels_are_safe_html(self):
+        html_label_count = 0
+        for lang in ("en", "de"):
+            with translation.override(lang):
+                for asset_type in AssetType.objects.values_list(
+                    "asset_type", flat=True
+                ):
+                    form = asset_form_factory(
+                        asset_type=asset_type, scenario_id=self.scenario.id
+                    )
+                    for name, field in form.fields.items():
+                        with self.subTest(lang=lang, asset_type=asset_type, field=name):
+                            label = field.label
+                            self.assertIsInstance(label, SafeData)
+                            # labels are plain strings, never format templates
+                            self.assertNotIn("{", str(label))
+                            self.assertNotIn("}", str(label))
+                            if "<" in str(label):
+                                html_label_count += 1
+                                # HTML in the label is rendered as-is, not escaped
+                                label_tag = str(form[name].label_tag())
+                                self.assertIn(str(label), label_tag)
+                                self.assertNotIn("&lt;", label_tag)
+        self.assertGreater(html_label_count, 0)
+
+    def test_documentation_link_label_is_rendered_unescaped(self):
+        form = asset_form_factory(asset_type="bess", scenario_id=self.scenario.id)
+        label = str(form.fields["installed_capacity"].label)
+        self.assertIn('<a href="https://open-plan-documentation.readthedocs.io/', label)
+        self.assertIn(label, form.as_p())
+
+    def test_toggle_switch_widget_render(self):
+        html = ToggleSwitchWidget().render(
+            "optimize_cap", True, attrs={"id": "id_optimize_cap"}
+        )
+        self.assertIsInstance(html, SafeData)
+        self.assertHTMLEqual(
+            html,
+            '<label class="toggle-switch">'
+            '<input type="checkbox" name="optimize_cap" id="id_optimize_cap" checked>'
+            '<span class="toggle-slider"></span></label>',
+        )
+
+    def test_toggle_switch_widget_escapes_attribute_values(self):
+        html = ToggleSwitchWidget().render(
+            "optimize_cap", False, attrs={"id": '"><script>alert(1)</script>'}
+        )
+        self.assertNotIn("<script>", html)
+        self.assertIn("&quot;&gt;&lt;script&gt;", html)
